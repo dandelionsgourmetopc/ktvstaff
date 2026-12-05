@@ -69,7 +69,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
   try { S = JSON.parse(localStorage.getItem('ktv_staff') || 'null'); } catch (e) {}
   var root = $('#root');
   function toast(m) { var t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 3500); }
-  function api(fn) { var a = Array.prototype.slice.call(arguments, 1); return ktvCall.apply(null, [fn, S && S.token].concat(a)).catch(function (e) { if (/session ended|log in again/i.test(e.message)) { logout('Your session ended. Please log in again.'); } throw e; }); }
+  function api(fn) { var a = Array.prototype.slice.call(arguments, 1); function go() { return ktvCall.apply(null, [fn, S && S.token].concat(a)); } return go().catch(function (e) { if (ktvNeedsLoc(e) && S && S.token) return ktvMeLoc(S.token).then(go); throw e; }).catch(function (e) { if (/session ended|log in again/i.test(e.message)) { logout('Your session ended. Please log in again.'); } throw e; }); }
   function saveS() { try { S ? localStorage.setItem('ktv_staff', JSON.stringify(S)) : localStorage.removeItem('ktv_staff'); } catch (e) {} }
   function logout(m) { if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); CFG = null; closeM(); vLogin(m); }
   function roomOf(id) { return (CFG && (CFG.allRooms || CFG.rooms).filter(function (r) { return r.room === String(id); })[0]) || { room: id, name: 'Room ' + id, type: '', color: '' }; }
@@ -86,13 +86,13 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
       '<form class="card neon-p" id="lf"><label for="lid">Staff ID</label><input id="lid" autocomplete="username" autocapitalize="characters" placeholder="e.g. DG-012" required>' +
       '<label for="lpin">PIN</label><input id="lpin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="4" required>' +
       '<div id="le" class="' + (/^(Log in to open|Please log in)/.test(m || '') ? 'warn' : 'err') + '" role="alert"' + (m ? '' : ' hidden') + '>' + esc(m || '') + '</div><button class="btn p full" style="margin-top:14px">Log in</button></form>' +
-      '<p class="foot">For DAS staff and managers only.</p></main>';
+      '<p class="foot">For DAS staff, office staff and managers only.</p></main>';
     $('#lf').onsubmit = function (ev) {
       ev.preventDefault(); var e = $('#le'), b = ev.target.querySelector('button'); e.hidden = true; e.className = 'err'; b.disabled = true; b.textContent = 'Checking…';
       var id = $('#lid').value.trim().toUpperCase(); if (/^\d{1,4}$/.test(id)) id = 'DG-' + ('00' + id).slice(-3);
       ktvCall('login', id, $('#lpin').value).then(function (r) {
         if (r.must) throw new Error('Please change your PIN first in the Time Clock app, then come back.');
-        S = { token: r.token, name: r.name }; return ktvCall('ktvMe', r.token);
+        S = { token: r.token, name: r.name }; return ktvMeLoc(r.token);
       }).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); })
         .catch(function (x) { if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); e.textContent = x.message; e.hidden = false; b.disabled = false; b.textContent = 'Log in'; });
     };
@@ -455,7 +455,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
   /* ---------- boot ---------- */
   if (S && S.token) {
     root.innerHTML = '<main class="wrap"><div class="card"><span class="spin"></span> Loading…</div></main>';
-    ktvCall('ktvMe', S.token).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); }).catch(function (e) { S = null; saveS(); vLogin(/session/i.test(e.message) ? 'Please log in.' : e.message); });
+    ktvMeLoc(S.token).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); }).catch(function (e) { S = null; saveS(); vLogin(/session/i.test(e.message) ? 'Please log in.' : e.message); });
   } else vLogin(Q.get('r') ? 'Log in to open booking ' + Q.get('r') + '.' : '');
 })();
 </script>

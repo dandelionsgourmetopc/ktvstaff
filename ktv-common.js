@@ -34,3 +34,20 @@ function drawQR(canvas, text, px) {
   return canvas;
 }
 function ticketUrl(resNo, token) { return 'https://dandelionsgourmetopc.github.io/ktvstaff/?r=' + encodeURIComponent(resNo) + '&t=' + encodeURIComponent(token); }
+/** Phone location for office staff (the KTV app only opens for them inside the office). */
+function ktvLoc() {
+  return new Promise(function (ok, no) {
+    if (!navigator.geolocation) return no(new Error('This phone cannot share its location. Office staff need Location to open the KTV app.'));
+    navigator.geolocation.getCurrentPosition(function (p) { ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }); },
+      function () { no(new Error('Please turn on Location and tap Allow for this app. Office staff can open the KTV app only inside the office.')); },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+  });
+}
+function ktvNeedsLoc(e) { return /only inside the office/i.test(e && e.message || ''); }
+/** ktvMe, sending the phone location only when the server asks for it (office staff). */
+function ktvMeLoc(token) {
+  return ktvCall('ktvMe', token).catch(function (e) {
+    if (!ktvNeedsLoc(e)) throw e;
+    return ktvLoc().then(function (loc) { return ktvCall('ktvMe', token, loc); });
+  });
+}

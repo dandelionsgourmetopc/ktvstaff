@@ -63,6 +63,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
 <div id="modal" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="qr.js"></script>
+<script src="company-device.js"></script>
 <script src="ktv-common.js"></script>
 <script>
 (function () {
@@ -70,7 +71,8 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
   try { S = JSON.parse(localStorage.getItem('ktv_staff') || 'null'); } catch (e) {}
   var root = $('#root'), SPL = root.innerHTML;
   function toast(m) { var t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 3500); }
-  function api(fn) { var a = Array.prototype.slice.call(arguments, 1); function go() { return ktvCall.apply(null, [fn, S && S.token].concat(a)); } return go().catch(function (e) { if (ktvNeedsLoc(e) && S && S.token) return ktvMeLoc(S.token).then(go); throw e; }).catch(function (e) { if (/session ended|log in again/i.test(e.message)) { logout('Your session ended. Please log in again.'); } throw e; }); }
+  function api(fn) { var a = Array.prototype.slice.call(arguments, 1); function go() { return ktvCall.apply(null, [fn, S && S.token].concat(a)); } return go().catch(function (e) { if (ktvNeedsLoc(e) && S && S.token) return ktvMeLoc(S.token).then(go); throw e; }).catch(function (e) { if (CDEV.isBlocked(e)) { devBlocked(e); throw new Error(CDEV.blockedText(e)); } if (/session ended|log in again/i.test(e.message)) { logout('Your session ended. Please log in again.'); } throw e; }); }
+  function devBlocked(e) { if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); CFG = null; clearInterval(timer); closeM(); boot(CDEV.blockedText(e)); }
   function saveS() { try { S ? localStorage.setItem('ktv_staff', JSON.stringify(S)) : localStorage.removeItem('ktv_staff'); } catch (e) {} }
   function logout(m) { if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); CFG = null; closeM(); vLogin(m); }
   function roomOf(id) { return (CFG && (CFG.allRooms || CFG.rooms).filter(function (r) { return r.room === String(id); })[0]) || { room: id, name: 'Room ' + id, type: '', color: '' }; }
@@ -95,7 +97,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
         if (r.must) throw new Error('Please change your PIN first in the Time Clock app, then come back.');
         S = { token: r.token, name: r.name }; return ktvMeLoc(r.token);
       }).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); })
-        .catch(function (x) { if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); e.textContent = x.message; e.hidden = false; b.disabled = false; b.textContent = 'Log in'; });
+        .catch(function (x) { if (CDEV.isBlocked(x)) { devBlocked(x); return; } if (S && S.token) ktvCall('logout', S.token).catch(function () {}); S = null; saveS(); e.textContent = x.message; e.hidden = false; b.disabled = false; b.textContent = 'Log in'; });
     };
   }
 
@@ -115,7 +117,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
   }
   function tabs() {
     var t = [['today', 'Today'], ['cal', 'Calendar'], ['search', 'Search'], ['kitchen', 'Kitchen'], ['menu', 'Menu']];
-    if (S.mgr) t.push(['appr', 'Approvals'], ['closed', 'Closed dates']);
+    if (S.mgr) t.push(['appr', 'Approvals'], ['closed', 'Closed dates'], ['dev', 'Devices']);
     $('#tabs').innerHTML = t.map(function (x) { return '<button data-v="' + x[0] + '" aria-current="' + (VIEW === x[0]) + '">' + x[1] + (x[0] === 'appr' && DATA.pending.length ? '<span class="n">' + DATA.pending.length + '</span>' : '') + '</button>'; }).join('');
   }
   function range() {
@@ -132,6 +134,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     if (VIEW === 'search') { vSearch(); return; }
     if (VIEW === 'closed') { vClosed(); return; }
     if (VIEW === 'menu') { vMenu(); return; }
+    if (VIEW === 'dev') { CDEV.admin(main, api, toast); return; }
     var r = range();
     if (!DATA.k || DATA.k !== r.join()) main.innerHTML = '<div class="kld sm" role="status" aria-live="polite"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="m">Loading bookings…</span></div>';
     api('ktvList', r[0], r[1]).then(function (d) { DATA = d; DATA.k = r.join(); tabs(); render(); if (manual) toast('Updated'); })
@@ -142,7 +145,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     var r = roomOf(b.room), end = b.status === 'In session' && b.sessEnd ? b.sessEnd : b.endMs;
     return '<button class="bk" style="--rc:' + rc(b.room) + '" data-open="' + esc(b.resNo) + '"><span class="t">' + fTime(b.status === 'In session' && b.sessStart ? b.sessStart : b.startMs) + '<small>to ' + fTime(end) + '</small>' + (showDate ? '<small>' + esc(fDayS(b.date)) + '</small>' : '') + '</span>' +
       '<span class="m"><b>' + esc(b.name) + '</b> · ' + b.pax + ' pax<br><span class="s">' + esc(r.name + ' · ' + r.type) + ' · ' + (b.rate === 'Package' ? 'Package ' + b.hours + 'h' : b.hours + 'h hourly') + (b.occasion ? ' · 🎉 ' + esc(b.occasion) : '') +
-      (b.preorder && b.preorder.length ? ' · 🍽 ' + peso(b.preorderTotal) : '') + (b.preorderFlag ? ' · <b style="color:var(--yellow)">⚠️ item sold out</b>' : '') + '</span></span>' +
+      (b.preorder && b.preorder.length ? ' · 🍽 ' + peso(b.preorderTotal) : '') + (b.preorderFlag ? ' · <b style="color:var(--yellow)">⚠️ item sold out</b>' : '') + (b.edited ? ' · <b style="color:var(--yellow)">✏️ Edited</b>' : '') + '</span></span>' +
       '<span>' + chip(b.status) + '<br><small class="hint">' + esc(b.resNo) + '</small></span></button>';
   }
   document.addEventListener('click', function (e) { var b = e.target.closest('[data-open]'); if (b) openB(b.dataset.open); });
@@ -370,10 +373,12 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
       '<dt>Source</dt><dd>' + esc(b.source) + (b.createdBy ? ' · by ' + esc(b.createdBy) : '') + '</dd>' +
       (b.checkInAt ? '<dt>Checked in</dt><dd>' + fTime(b.checkInAt) + ' · ' + esc(b.checkInBy) + '</dd>' : '') +
       (b.receiptNo ? '<dt>Receipt</dt><dd>' + esc(b.receiptNo) + ' · ' + peso(b.receiptTotal) + ' · ' + esc(b.receiptCheck) + (/^https:\/\//.test(b.receiptFile || '') ? ' · <a href="' + esc(b.receiptFile) + '" target="_blank" rel="noopener">photo</a>' : '') + '</dd>' : '') +
-      (b.cancelReason ? '<dt>Cancel</dt><dd>' + esc(b.cancelReason) + ' · ' + esc(b.cancelBy) + (b.cancelOkBy ? ' · ' + esc(b.cancelOkBy) : '') + '</dd>' : '') + '</dl>';
+      (b.cancelReason ? '<dt>Cancel</dt><dd>' + esc(b.cancelReason) + ' · ' + esc(b.cancelBy) + (b.cancelOkBy ? ' · ' + esc(b.cancelOkBy) : '') + '</dd>' : '') +
+      (b.edited ? '<dt>Edited</dt><dd><b style="color:var(--yellow)">✏️ ' + b.edited + '×</b> · last by ' + esc(b.editedBy) + (b.editedAt ? ' · ' + esc(new Date(b.editedAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) : '') + ' · tap History for the changes</dd>' : '') + '</dl>';
     var A = [];
     if (b.mobile && active(b)) A.push('<a class="btn y" href="tel:' + esc(b.mobile) + '">📞 Call guest</a>');
     if (b.status === 'Booked' || b.status === 'Late') A.push('<button class="btn g" data-do="checkin">✅ Check in (ordering)</button>');
+    if ((b.status === 'Booked' || b.status === 'Late') && CFG.me && CFG.me.canEdit) A.push('<button class="btn y" data-do="edit">✏️ Edit booking</button>');
     if (['Booked', 'Late', 'Ordering'].indexOf(b.status) >= 0) {
       A.push('<button class="btn ' + (b.preorderFlag ? 'y' : 'ghost') + '" data-do="oedit">✏️ ' + (b.preorder && b.preorder.length ? 'Edit / replace order' : 'Add order') + '</button>');
       if (b.preorder && b.preorder.length) A.push('<button class="btn ghost" data-do="ocancel">🗑 Cancel order only</button>');
@@ -404,6 +409,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     A.push('<button class="btn ghost" data-do="hist">History</button>');
     modal(h + '<div class="acts">' + A.join('') + '</div><div id="dErr" class="err" hidden role="alert"></div><div id="hist" class="hist"></div>');
     $('#modal .box').onclick = function (e) { var d = e.target.closest('[data-do]'); if (d && !d.disabled) act(d.dataset.do, d); };
+    if (b.edited) act('hist');
   }
   function done(r, m) { if (m) toast(m); load(); if (r && r.b) detail(r.b); }
   function fail(e) { var d = $('#dErr'); if (d) { d.textContent = e.message; d.hidden = false; } else alert(e.message); }
@@ -418,9 +424,41 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     else if (k === 'end') { if (confirm('End this session now and free the room?')) { busy(btn); api('ktvEnd', b.resNo).then(function (r) { done(r, 'Session ended'); }).catch(fail); } }
     else if (k === 'cyes' || k === 'cno') { busy(btn); api('ktvDecideCancel', b.resNo, k === 'cyes').then(function (r) { done(r, k === 'cyes' ? 'Cancelled · room is free' : 'Booking kept'); }).catch(fail); }
     else if (k === 'cancel') cancelAsk(b);
+    else if (k === 'edit') editBooking(b);
     else if (k === 'oedit') orderEdit(b);
     else if (k === 'ocancel') orderCancel(b);
     else if (k === 'hist') api('ktvHistory', b.resNo).then(function (l) { $('#hist').innerHTML = '<b>History</b>' + l.map(function (x) { return '<div>' + esc(new Date(x.time).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })) + ' · ' + esc(x.by) + ' · ' + esc(x.action) + '</div>'; }).join(''); }).catch(fail);
+  }
+
+  /* ---------- edit a confirmed booking (Jomu, Dec 5, 2026): cashiers, office staff and managers; no approval step ---------- */
+  function editBooking(b) {
+    var rooms = CFG.rooms, wd = b.date, hrs = [1, 2, 3, 4, 5, 6, 7, 8];
+    function pk(k) { var d = (CFG.days || []).filter(function (x) { return x.date === k; })[0]; return d && d.pkgHours ? d.pkgHours : CFG.pkgHours; }
+    modal('<h2>✏️ Edit booking · ' + esc(b.resNo) + '</h2><p class="hint">Same reservation number and QR. Cancelling still needs a manager.</p><form id="ef">' +
+      '<div class="row"><div><label for="eD">Date *</label><input id="eD" type="date" min="' + todayK() + '" value="' + esc(b.date) + '"></div><div><label for="eT">Start *</label><input id="eT" type="time" step="900" value="' + esc(b.start) + '"></div></div>' +
+      '<div class="row"><div><label for="eR">Room *</label><select id="eR">' + rooms.map(function (r) { return '<option value="' + r.room + '"' + (r.room === b.room ? ' selected' : '') + '>' + esc(r.name + ' · ' + r.type + ' (' + r.minPax + '–' + r.maxPax + ')') + '</option>'; }).join('') + '</select></div>' +
+      '<div><label for="eP">Guests *</label><input id="eP" type="number" min="1" max="25" inputmode="numeric" value="' + b.pax + '"></div></div>' +
+      '<div class="row"><div><label for="eRt">Rate *</label><select id="eRt"><option value="Hourly"' + (b.rate === 'Hourly' ? ' selected' : '') + '>Hourly</option><option value="Package"' + (b.rate === 'Package' ? ' selected' : '') + '>Package (' + pk(wd) + ' hrs on the booking date)</option></select></div>' +
+      '<div id="eHb"' + (b.rate === 'Package' ? ' hidden' : '') + '><label for="eH">Hours *</label><select id="eH">' + hrs.map(function (x) { return '<option' + (x === +b.hours ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div></div>' +
+      '<label for="eN">Guest name *</label><input id="eN" maxlength="60" value="' + esc(b.name) + '">' +
+      '<label for="eM">Mobile</label><input id="eM" type="tel" inputmode="numeric" value="' + esc(b.mobile || '') + '">' +
+      '<label for="eW">Reason for the change *</label><select id="eW"><option value="">Choose…</option><option>Emergency</option><option>Customer changed mind</option><option>Other</option></select>' +
+      '<label for="eX">Note <span id="eXr" hidden>(required for Other)</span></label><input id="eX" maxlength="150" placeholder="e.g. guest asked to move to Saturday">' +
+      '<p class="hint">Open hours: Tue–Sat 2 PM–11 PM, Sun 1 PM–10 PM, closed Mondays. 20 min cleaning between bookings.</p>' +
+      '<div id="dErr" class="err" hidden role="alert"></div><div class="row" style="margin-top:12px"><button class="btn g" id="eGo">Save changes</button><button type="button" class="btn ghost" id="eBack">Back</button></div></form>');
+    $('#eRt').onchange = function () { $('#eHb').hidden = $('#eRt').value !== 'Hourly'; };
+    $('#eW').onchange = function () { $('#eXr').hidden = $('#eW').value !== 'Other'; };
+    $('#eBack').onclick = function () { detail(b); };
+    $('#ef').onsubmit = function (ev) {
+      ev.preventDefault(); var bt = $('#eGo'), d = $('#dErr'); d.hidden = true;
+      if (!$('#eW').value) { d.textContent = 'Please choose a reason for the change.'; d.hidden = false; return; }
+      if ($('#eW').value === 'Other' && $('#eX').value.trim().length < 3) { d.textContent = 'Please write a short note for "Other".'; d.hidden = false; return; }
+      busy(bt);
+      api('ktvEdit', b.resNo, { date: $('#eD').value, start: $('#eT').value, room: $('#eR').value, pax: +$('#eP').value, rate: $('#eRt').value, hours: +$('#eH').value,
+        name: $('#eN').value, mobile: $('#eM').value }, $('#eW').value, $('#eX').value)
+        .then(function (r) { toast('Booking updated · same QR'); load(); detail(r.b); })
+        .catch(function (x) { bt.disabled = false; bt.innerHTML = 'Save changes'; var m = String(x.message); d.innerHTML = /^SLOT_TAKEN\|/.test(m) ? '<b>That slot is taken.</b><br>' + esc(m.replace(/^SLOT_TAKEN\|/, '')) : esc(m); d.hidden = false; d.scrollIntoView({ block: 'center' }); });
+    };
   }
   function cancelAsk(b) {
     var rs = ['Customer called to cancel', 'Duplicate booking', 'Wrong details', 'Customer will not come', 'Other'];
@@ -531,11 +569,16 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     };
   }
 
-  /* ---------- boot ---------- */
-  if (S && S.token) {
-    root.innerHTML = '<main class="wrap">' + SPL + '</main>';
-    ktvMeLoc(S.token).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); }).catch(function (e) { S = null; saveS(); vLogin(/session/i.test(e.message) ? 'Please log in.' : e.message); });
-  } else vLogin(Q.get('r') ? 'Log in to open booking ' + Q.get('r') + '.' : '');
+  /* ---------- boot: company phones only (Jomu, Dec 5, 2026) ---------- */
+  function boot(msg) {
+    CDEV.gate({ app: 'KTV', root: root, msg: msg || '', call: function (fn, args) { return ktvCall.apply(null, [fn].concat(args)); }, onOk: function () {
+      if (S && S.token) {
+        root.innerHTML = '<main class="wrap">' + SPL + '</main>';
+        ktvMeLoc(S.token).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); }).catch(function (e) { if (CDEV.isBlocked(e)) { devBlocked(e); return; } S = null; saveS(); vLogin(/session/i.test(e.message) ? 'Please log in.' : e.message); });
+      } else vLogin(Q.get('r') ? 'Log in to open booking ' + Q.get('r') + '.' : '');
+    } });
+  }
+  CDEV.init().then(function () { boot(''); });
 })();
 </script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(function(){});}</script>

@@ -4,7 +4,7 @@ var KTV_BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
 function ktvCall(fn) {
   var args = Array.prototype.slice.call(arguments, 1);
   var ctl = window.AbortController ? new AbortController() : null, t = setTimeout(function () { ctl && ctl.abort(); }, 45000);
-  return fetch(KTV_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args, pid: '' }), signal: ctl ? ctl.signal : undefined })
+  return fetch(KTV_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args, pid: '', dev: window.CDEV ? CDEV.id() : '' }), signal: ctl ? ctl.signal : undefined })
     .then(function (r) { clearTimeout(t); return r.json(); })
     .then(function (j) { if (j && j.ok) return j.r; throw new Error((j && j.e) || 'Server error. Please try again.'); },
       function (e) { clearTimeout(t); throw new Error(e && e.name === 'AbortError' ? 'No reply from the server. Please check your internet and try again.' : (e && e.message && /^[A-Z]/.test(e.message) && !/fetch/i.test(e.message) ? e.message : 'No internet connection. Please try again.')); });

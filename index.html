@@ -113,12 +113,12 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     if (Q.get('r')) { var r = Q.get('r'), t = Q.get('t'); history.replaceState(null, '', location.pathname); Q = new URLSearchParams(); t ? doScan(r, t) : openB(r); }
   }
   function tabs() {
-    var t = [['today', 'Today'], ['cal', 'Calendar'], ['search', 'Search'], ['menu', 'Menu']];
+    var t = [['today', 'Today'], ['cal', 'Calendar'], ['search', 'Search'], ['kitchen', 'Kitchen'], ['menu', 'Menu']];
     if (S.mgr) t.push(['appr', 'Approvals'], ['closed', 'Closed dates']);
     $('#tabs').innerHTML = t.map(function (x) { return '<button data-v="' + x[0] + '" aria-current="' + (VIEW === x[0]) + '">' + x[1] + (x[0] === 'appr' && DATA.pending.length ? '<span class="n">' + DATA.pending.length + '</span>' : '') + '</button>'; }).join('');
   }
   function range() {
-    if (VIEW === 'today') return [todayK(), addDays(todayK(), 1)];
+    if (VIEW === 'today' || VIEW === 'kitchen') return [todayK(), addDays(todayK(), 1)];
     if (VIEW === 'cal') {
       if (CAL.mode === 'day') return [addDays(CAL.k, -1), CAL.k];
       if (CAL.mode === 'week') { var w = addDays(CAL.k, -new Date(CAL.k + 'T12:00:00Z').getUTCDay()); return [w, addDays(w, 6)]; }
@@ -136,7 +136,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     api('ktvList', r[0], r[1]).then(function (d) { DATA = d; DATA.k = r.join(); tabs(); render(); if (manual) toast('Updated'); })
       .catch(function (e) { main.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
   }
-  function render() { if (VIEW === 'today') vToday(); else if (VIEW === 'cal') vCal(); else if (VIEW === 'appr') vAppr(); }
+  function render() { if (VIEW === 'kitchen') vKitchen(); else if (VIEW === 'today') vToday(); else if (VIEW === 'cal') vCal(); else if (VIEW === 'appr') vAppr(); }
   function bkBtn(b, showDate) {
     var r = roomOf(b.room), end = b.status === 'In session' && b.sessEnd ? b.sessEnd : b.endMs;
     return '<button class="bk" style="--rc:' + rc(b.room) + '" data-open="' + esc(b.resNo) + '"><span class="t">' + fTime(b.status === 'In session' && b.sessStart ? b.sessStart : b.startMs) + '<small>to ' + fTime(end) + '</small>' + (showDate ? '<small>' + esc(fDayS(b.date)) + '</small>' : '') + '</span>' +
@@ -240,6 +240,70 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
 
   /* ---------- menu & stock ---------- */
   var MN = null;
+
+  /* ---------- kitchen: today's orders (Jomu, Dec 5, 2026) ---------- */
+  function orderLines(b) { return b.preorder && b.preorder.length ? b.preorder.map(function (i) { return '<div style="font-size:20px"><b>' + i.qty + ' ×</b> ' + esc(i.name) + '</div>'; }).join('') : '<p class="hint">Order at the cashier (no pre-order).</p>'; }
+  function vKitchen() {
+    var t = todayK(), L = DATA.list.filter(function (b) { return active(b) && (b.date === t || b.status === 'In session'); }).sort(byTime);
+    var pre = L.filter(function (b) { return b.preorder && b.preorder.length; }), tally = {};
+    pre.forEach(function (b) { b.preorder.forEach(function (i) { tally[i.name] = (tally[i.name] || 0) + i.qty; }); });
+    var h = '<div class="calnav"><h2>Kitchen · ' + esc(fDayS(t)) + '</h2><button class="btn ghost" id="kPrint">🖨 Print</button></div>' +
+      '<p class="hint">Today\'s KTV bookings and their pre-orders, by arrival time. Prepare pre-orders when the guest is checked in (Ordering). Orders made at the cashier are punched in UTAK as usual.</p>';
+    if (Object.keys(tally).length) h += '<div class="card"><h3 style="margin:0 0 6px;font-size:22px">Pre-ordered today (total)</h3>' + Object.keys(tally).sort().map(function (n) { return '<div>' + tally[n] + ' × ' + esc(n) + '</div>'; }).join('') + '</div>';
+    h += L.length ? L.map(function (b) {
+      var r = roomOf(b.room);
+      return '<div class="card" style="border-left:8px solid ' + rc(b.room) + '"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><b style="font-size:20px">' + fTime(b.startMs) + ' · ' + esc(r.name + ' ' + r.type) + '</b>' + chip(b.status) + '</div>' +
+        '<div class="hint">' + esc(b.resNo) + ' · ' + esc(b.name) + ' · ' + b.pax + ' pax · ' + (b.rate === 'Package' ? 'Package ' + peso(r.package) : b.hours + ' hr') + '</div>' + orderLines(b) +
+        (b.preorderFlag ? '<div class="warn">⚠️ ' + esc(b.preorderFlag) + ' — edit the order or call the guest.</div>' : '') +
+        '<button class="btn ghost" data-open="' + esc(b.resNo) + '" style="margin-top:8px">Open booking</button></div>';
+    }).join('') : '<p class="empty">No active KTV bookings today.</p>';
+    $('#main').innerHTML = h;
+    $('#kPrint').onclick = function () { window.print(); };
+  }
+  /* ---------- edit / replace / cancel a pre-order (reservation stays) ---------- */
+  var OREASONS = ['Item out of stock in the stock room', 'Customer asked to change', 'Wrong item', 'Customer will order at the cashier', 'Other'];
+  function withMenu() { return MN ? Promise.resolve(MN) : api('ktvMenuList').then(function (m) { MN = m; return m; }); }
+  function orderEdit(b) {
+    modal('<p><span class="spin"></span> Loading menu…</p>');
+    withMenu().then(function (m) {
+      var Q = {}, cat = '', cats = [];
+      (b.preorder || []).forEach(function (i) { Q[i.id] = i.qty; });
+      m.items.filter(function (x) { return x.active; }).forEach(function (x) { if (cats.indexOf(x.category) < 0) cats.push(x.category); });
+      cat = cats[0] || '';
+      function tot() { var t = 0; Object.keys(Q).forEach(function (id) { var x = m.items.filter(function (y) { return y.id === id; })[0]; if (x) t += x.price * Q[id]; }); return t; }
+      function draw() {
+        var list = m.items.filter(function (x) { return x.active && x.category === cat; });
+        $('#oCats').innerHTML = cats.map(function (c) { return '<button type="button" class="cat" data-cat="' + esc(c) + '" aria-pressed="' + (c === cat) + '">' + esc(c) + '</button>'; }).join('');
+        $('#oItems').innerHTML = list.map(function (x) { var q = Q[x.id] || 0;
+          return '<div class="mi' + (x.available ? '' : ' out') + '"><span class="mp">' + (x.photo ? '<img src="' + esc(x.photo) + '" alt="" loading="lazy">' : '🍽') + '</span><span class="mn"><b>' + esc(x.name) + '</b><small>' + peso(x.price) + '</small></span>' +
+            '<span class="qty"><button type="button" data-q="-1" data-id="' + esc(x.id) + '" aria-label="Remove one ' + esc(x.name) + '"' + (q ? '' : ' disabled') + '>−</button><output>' + q + '</output><button type="button" data-q="1" data-id="' + esc(x.id) + '" aria-label="Add one ' + esc(x.name) + '"' + (x.available ? '' : ' disabled') + '>+</button></span></div>'; }).join('');
+        var it = Object.keys(Q).filter(function (id) { return Q[id] > 0; }), bad = it.filter(function (id) { var x = m.items.filter(function (y) { return y.id === id; })[0]; return !x || !x.available; });
+        $('#oSum').innerHTML = (it.length ? '<b>' + it.length + ' item' + (it.length > 1 ? 's' : '') + ' · ' + peso(tot()) + '</b>' : '<b>No items</b> · the guest will order at the cashier') +
+          (bad.length ? '<div class="warn">Remove the sold-out item(s) before saving.</div>' : '') + (b.rate === 'Package' ? '<div class="bar"><i style="width:' + Math.min(100, tot() / roomOf(b.room).package * 100) + '%"></i></div>' + peso(tot()) + ' of ' + peso(roomOf(b.room).package) + ' package' : '');
+        $('#oGo').disabled = !!bad.length;
+      }
+      modal('<h2>Edit order · ' + esc(b.resNo) + '</h2><p class="hint">' + esc(b.name) + ' · ' + esc(fDayS(b.date)) + ' ' + fTime(b.startMs) + '. Sold-out items are greyed out. The reservation, room and QR stay the same.</p>' +
+        '<div id="oCats" class="row" style="gap:6px;margin:8px 0;flex-wrap:wrap"></div><div id="oItems"></div><div id="oSum" class="ex" style="margin-top:10px"></div>' +
+        '<label for="oR">Reason for the change *</label><select id="oR">' + OREASONS.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select><label for="oN">Note</label><input id="oN" maxlength="120" placeholder="e.g. swapped Katsudon for Tonkatsu, guest agreed">' +
+        '<div id="dErr" class="err" hidden role="alert"></div><div class="row" style="margin-top:12px"><button class="btn g" id="oGo">Save order</button><button class="btn ghost" id="oBack">Back</button></div>');
+      draw();
+      $('#oCats').onclick = function (e) { var c = e.target.closest('[data-cat]'); if (c) { cat = c.dataset.cat; draw(); } };
+      $('#oItems').onclick = function (e) { var q = e.target.closest('[data-q]'); if (!q || q.disabled) return; var id = q.dataset.id; Q[id] = Math.max(0, Math.min(50, (Q[id] || 0) + (+q.dataset.q))); if (!Q[id]) delete Q[id]; draw(); };
+      $('#oBack').onclick = function () { detail(b); };
+      $('#oGo').onclick = function () {
+        var items = Object.keys(Q).filter(function (id) { return Q[id] > 0; }).map(function (id) { return { id: id, qty: Q[id] }; });
+        var why = $('#oR').value + ($('#oN').value.trim() ? ': ' + $('#oN').value.trim() : '');
+        busy($('#oGo')); api('ktvOrderEdit', b.resNo, items, why).then(function (r) { MN = null; done(r, items.length ? 'Order saved' : 'Order removed · guest orders at the cashier'); }).catch(function (x) { $('#oGo').disabled = false; $('#oGo').innerHTML = 'Save order'; fail(x); });
+      };
+    }).catch(function (e) { modal('<div class="err">' + esc(e.message) + '</div>'); });
+  }
+  function orderCancel(b) {
+    modal('<h2>Cancel order only · ' + esc(b.resNo) + '</h2><p>' + esc(b.name) + ' · ' + esc(fDayS(b.date)) + ' ' + fTime(b.startMs) + '</p><div class="ok">The reservation stays. Only the pre-order is removed, and the guest orders at the cashier.</div>' +
+      '<div class="ex">' + orderLines(b) + '</div><label for="ocR">Reason *</label><select id="ocR">' + OREASONS.map(function (x) { return '<option>' + x + '</option>'; }).join('') + '</select><label for="ocN">Note</label><input id="ocN" maxlength="120">' +
+      '<div id="dErr" class="err" hidden role="alert"></div><div class="row" style="margin-top:12px"><button class="btn red" id="ocGo">Cancel the order</button><button class="btn ghost" id="ocBack">Back</button></div>');
+    $('#ocBack').onclick = function () { detail(b); };
+    $('#ocGo').onclick = function () { var why = $('#ocR').value + ($('#ocN').value.trim() ? ': ' + $('#ocN').value.trim() : ''); busy($('#ocGo')); api('ktvOrderCancel', b.resNo, why).then(function (r) { done(r, 'Order cancelled · reservation kept'); }).catch(fail); };
+  }
   function vMenu() {
     var main = $('#main'); if (!MN) main.innerHTML = '<div class="card"><span class="spin"></span> Loading menu…</div>';
     api('ktvMenuList').then(function (m) { MN = m; drawMenuStaff(); }).catch(function (e) { main.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
@@ -247,12 +311,14 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
   function drawMenuStaff() {
     var m = MN, h = '<div class="calnav"><h2>Menu &amp; stock</h2>' + (m.canEdit ? '<button class="btn g" data-madd>➕ Add item</button>' : '') + '</div>';
     h += '<div class="' + (m.on ? 'ok' : 'warn') + '">Online pre-ordering is <b>' + (m.on ? 'ON' : 'OFF') + '</b>. ' + (m.on ? 'Customers see this menu on the booking page. Sold-out items can\'t be ordered.' : 'Customers see “Menu coming soon”. A manager turns it on in the Settings tab (KTV_MENU_ONLINE = yes) once the menu is complete.') + '</div>';
+    var au = String(m.auto || ''), auOn = au === 'yes' || (/^\d{4}-\d\d-\d\d/.test(au) && todayK() >= au.slice(0, 10));
+    h += '<div class="card"><b>🔄 Automatic sold-out:</b> ' + (auOn ? 'ON' : au === 'no' ? 'OFF' : 'starts ' + esc(fDayS(au.slice(0, 10)))) + '. Items marked <b>Auto</b> switch to sold out by themselves when Dasma stock in the Inventory app runs out (recipes from MF YUZU 2). Items marked <b>Manual</b> have no recipe yet. You can still switch any item by hand if the inventory is not up to date; it stays until the next inventory change.</div>';
     if (!m.canStock) h += '<p class="hint">You can view the menu. Only the cashier and kitchen staff on the list can mark items sold out.</p>';
     if (!m.items.length) h += '<div class="card"><p class="empty">No menu items yet. The menu will be added once Jomu sends it.</p></div>';
     var cat = '';
     m.items.forEach(function (it) {
       if (it.category !== cat) { cat = it.category; h += '<h3 style="margin:18px 0 4px;font-size:22px;color:var(--aqua);text-transform:uppercase">' + esc(cat) + '</h3>'; }
-      h += '<div class="bk" style="--rc:' + (it.available ? 'var(--green)' : 'var(--red)') + ';cursor:default;align-items:center' + (it.active ? '' : ';opacity:.5') + '"><span class="m"><b>' + esc(it.name) + '</b>' + (it.active ? '' : ' <span class="chip c-Completed">hidden</span>') + '<br><span class="s">' + peso(it.price) + (it.note ? ' · ' + esc(it.note) : '') + '</span></span>' +
+      h += '<div class="bk" style="--rc:' + (it.available ? 'var(--green)' : 'var(--red)') + ';cursor:default;align-items:center' + (it.active ? '' : ';opacity:.5') + '"><span class="m"><b>' + esc(it.name) + '</b>' + (it.active ? '' : ' <span class="chip c-Completed">hidden</span>') + '<br><span class="s">' + peso(it.price) + (it.note ? ' · ' + esc(it.note) : '') + ' · ' + (it.recipe ? '<span title="Recipe: ' + esc(it.recipe) + '">🔄 Auto</span>' : '✋ Manual') + (it.updatedBy ? '' : '') + '</span></span>' +
         (m.canStock ? '<button class="btn ' + (it.available ? 'g' : 'red') + '" style="min-width:150px" data-stock="' + esc(it.id) + '" data-av="' + (it.available ? 0 : 1) + '" aria-label="' + esc(it.name) + ' is ' + (it.available ? 'in stock. Tap to mark sold out' : 'sold out. Tap to mark in stock') + '">' + (it.available ? '✅ In stock' : '⛔ Sold out') + '</button>' : chip(it.available ? 'In stock' : 'Sold out')) +
         (m.canEdit ? '<button class="btn ghost" style="min-width:60px" data-medit="' + esc(it.id) + '" aria-label="Edit ' + esc(it.name) + '">✏️</button>' : '') + '</div>';
     });
@@ -273,11 +339,12 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
       '<div class="row"><div><label for="mP">Price (₱) *</label><input id="mP" inputmode="decimal" value="' + (it ? it.price : '') + '"></div><div><label for="mS">Sort no.</label><input id="mS" inputmode="numeric" value="' + (it && it.sort !== 999 ? it.sort : '') + '"></div></div>' +
       '<label for="mNo">Short note</label><input id="mNo" maxlength="80" value="' + esc(it ? it.note : '') + '" placeholder="e.g. Good for 4, spicy">' +
       '<label for="mPh">Photo link (https://…)</label><input id="mPh" value="' + esc(it ? it.photo : '') + '">' +
+      '<label for="mR">Recipe name in MF YUZU 2 (MENU tab) for automatic sold-out</label><input id="mR" maxlength="80" value="' + esc(it ? it.recipe || '' : '') + '" placeholder="e.g. katsudon · leave blank for manual only">' +
       (it ? '<label class="chk"><input type="checkbox" id="mH"' + (it.active ? '' : ' checked') + '> Hide this item from the menu</label>' : '') +
       '<div id="dErr" class="err" hidden></div><button class="btn g full" style="margin-top:12px">Save</button></form>');
     $('#mf').onsubmit = function (e) {
       e.preventDefault(); var b = e.target.querySelector('button.g'); busy(b);
-      api('ktvMenuSave', { id: it ? it.id : '', category: $('#mC').value, name: $('#mN').value, price: $('#mP').value, sort: $('#mS').value, note: $('#mNo').value, photo: $('#mPh').value, active: !($('#mH') && $('#mH').checked) })
+      api('ktvMenuSave', { id: it ? it.id : '', category: $('#mC').value, name: $('#mN').value, price: $('#mP').value, sort: $('#mS').value, note: $('#mNo').value, photo: $('#mPh').value, recipe: $('#mR').value, active: !($('#mH') && $('#mH').checked) })
         .then(function (r) { MN = r; closeM(); drawMenuStaff(); toast('Menu saved'); }).catch(function (x) { b.disabled = false; b.innerHTML = 'Save'; fail(x); });
     };
   }
@@ -298,7 +365,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
       (b.sessStart ? '<dt>Session</dt><dd><b style="color:var(--green)">' + fTime(b.sessStart) + ' – ' + fTime(b.sessEnd) + '</b></dd>' : '') +
       '<dt>Guests</dt><dd>' + b.pax + '</dd><dt>Rate</dt><dd>' + (b.rate === 'Package' ? 'Consumable package (' + b.hours + ' hrs) · ' + peso(b.base) : b.hours + ' hr × ' + peso(r.hourly) + ' = ' + peso(b.base)) + '</dd>' +
       '<dt>Estimate</dt><dd>' + peso(b.est) + ' incl. SC</dd>' + (b.occasion ? '<dt>Occasion</dt><dd>🎉 ' + esc(b.occasion) + '</dd>' : '') + (b.requests ? '<dt>Requests</dt><dd>' + esc(b.requests) + '</dd>' : '') +
-      (b.preorder && b.preorder.length ? '<dt>Pre-order</dt><dd>' + b.preorder.map(function (i) { return i.qty + ' × ' + esc(i.name) + ' (' + peso(i.price * i.qty) + ')'; }).join('<br>') + '<br><b>' + peso(b.preorderTotal) + '</b> · punch at the cashier' + (b.preorderFlag ? '<div class="warn">⚠️ ' + esc(b.preorderFlag) + ' — call the guest to swap.</div>' : '') + '</dd>' : '') +
+      (b.preorder && b.preorder.length ? '<dt>Pre-order</dt><dd>' + b.preorder.map(function (i) { return i.qty + ' × ' + esc(i.name) + ' (' + peso(i.price * i.qty) + ')'; }).join('<br>') + '<br><b>' + peso(b.preorderTotal) + '</b> · punch at the cashier' + (b.preorderFlag ? '<div class="warn">⚠️ ' + esc(b.preorderFlag) + ' — edit the order or call the guest to swap.</div>' : '') + '</dd>' : '<dt>Order</dt><dd>At the cashier (no pre-order)</dd>') +
       '<dt>Source</dt><dd>' + esc(b.source) + (b.createdBy ? ' · by ' + esc(b.createdBy) : '') + '</dd>' +
       (b.checkInAt ? '<dt>Checked in</dt><dd>' + fTime(b.checkInAt) + ' · ' + esc(b.checkInBy) + '</dd>' : '') +
       (b.receiptNo ? '<dt>Receipt</dt><dd>' + esc(b.receiptNo) + ' · ' + peso(b.receiptTotal) + ' · ' + esc(b.receiptCheck) + (/^https:\/\//.test(b.receiptFile || '') ? ' · <a href="' + esc(b.receiptFile) + '" target="_blank" rel="noopener">photo</a>' : '') + '</dd>' : '') +
@@ -306,6 +373,15 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     var A = [];
     if (b.mobile && active(b)) A.push('<a class="btn y" href="tel:' + esc(b.mobile) + '">📞 Call guest</a>');
     if (b.status === 'Booked' || b.status === 'Late') A.push('<button class="btn g" data-do="checkin">✅ Check in (ordering)</button>');
+    if (['Booked', 'Late', 'Ordering'].indexOf(b.status) >= 0) {
+      A.push('<button class="btn ' + (b.preorderFlag ? 'y' : 'ghost') + '" data-do="oedit">✏️ ' + (b.preorder && b.preorder.length ? 'Edit / replace order' : 'Add order') + '</button>');
+      if (b.preorder && b.preorder.length) A.push('<button class="btn ghost" data-do="ocancel">🗑 Cancel order only</button>');
+    }
+    if (b.rate === 'Package' && (b.status === 'Ordering' || b.status === 'In session')) {
+      var used = Math.max(+b.receiptTotal || 0, +b.preorderTotal || 0), pkv = r.package;
+      h += '<div class="card"><b>Package tracker</b><div class="bar" role="img" aria-label="' + Math.min(100, Math.round(used / pkv * 100)) + '% of package used"><i style="width:' + Math.min(100, used / pkv * 100) + '%"></i></div>' +
+        peso(used) + ' of ' + peso(pkv) + ' · ' + (used >= pkv ? '✅ package covered' + (used > pkv ? ' (+' + peso(used - pkv) + ' over)' : '') : '<b>' + peso(pkv - used) + ' left</b>') + '<div class="hint">' + (b.receiptTotal ? 'From the receipt total.' : 'From the pre-order. Add the receipt to update.') + '</div></div>';
+    }
     if (b.status === 'Ordering') {
       var ok = /^(verified|manager ok)/.test(b.receiptCheck || ''), pk = b.rate === 'Package' && b.receiptTotal < r.package;
       h += '<div class="card neon-p"><b>Next:</b> guest orders at the cashier' + (b.rate === 'Package' ? ' (package: full ' + peso(r.package) + ' in one order)' : '') + ' → cashier punches it → add the receipt → Start session.</div>';
@@ -341,6 +417,8 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     else if (k === 'end') { if (confirm('End this session now and free the room?')) { busy(btn); api('ktvEnd', b.resNo).then(function (r) { done(r, 'Session ended'); }).catch(fail); } }
     else if (k === 'cyes' || k === 'cno') { busy(btn); api('ktvDecideCancel', b.resNo, k === 'cyes').then(function (r) { done(r, k === 'cyes' ? 'Cancelled · room is free' : 'Booking kept'); }).catch(fail); }
     else if (k === 'cancel') cancelAsk(b);
+    else if (k === 'oedit') orderEdit(b);
+    else if (k === 'ocancel') orderCancel(b);
     else if (k === 'hist') api('ktvHistory', b.resNo).then(function (l) { $('#hist').innerHTML = '<b>History</b>' + l.map(function (x) { return '<div>' + esc(new Date(x.time).toLocaleString('en-PH', { timeZone: 'Asia/Manila' })) + ' · ' + esc(x.by) + ' · ' + esc(x.action) + '</div>'; }).join(''); }).catch(fail);
   }
   function cancelAsk(b) {

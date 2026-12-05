@@ -58,7 +58,8 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
 </style>
 </head>
 <body>
-<div id="root"></div>
+<div id="root"><div class="kld" role="status" aria-live="polite"><img class="kl" src="fajardos-logo.jpg" alt="Fajardos Family KTV" width="1200" height="579"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="m">Loading bookings…</span></div></div>
+<script>setTimeout(function(){var m=document.querySelector('.dgs .m,.kld .m');if(m&&!/internet|error|try/i.test(m.textContent))m.textContent='Slow internet. Still loading…';},12000);</script>
 <div id="modal" hidden></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <script src="qr.js"></script>
@@ -67,7 +68,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
 (function () {
   var S = null, CFG = null, VIEW = 'today', CAL = { mode: 'day', k: todayK() }, DATA = { list: [], pending: [] }, Q = new URLSearchParams(location.search), timer = 0, OPEN = null;
   try { S = JSON.parse(localStorage.getItem('ktv_staff') || 'null'); } catch (e) {}
-  var root = $('#root');
+  var root = $('#root'), SPL = root.innerHTML;
   function toast(m) { var t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 3500); }
   function api(fn) { var a = Array.prototype.slice.call(arguments, 1); function go() { return ktvCall.apply(null, [fn, S && S.token].concat(a)); } return go().catch(function (e) { if (ktvNeedsLoc(e) && S && S.token) return ktvMeLoc(S.token).then(go); throw e; }).catch(function (e) { if (/session ended|log in again/i.test(e.message)) { logout('Your session ended. Please log in again.'); } throw e; }); }
   function saveS() { try { S ? localStorage.setItem('ktv_staff', JSON.stringify(S)) : localStorage.removeItem('ktv_staff'); } catch (e) {} }
@@ -132,7 +133,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     if (VIEW === 'closed') { vClosed(); return; }
     if (VIEW === 'menu') { vMenu(); return; }
     var r = range();
-    if (!DATA.k || DATA.k !== r.join()) main.innerHTML = '<div class="card"><span class="spin"></span> Loading…</div>';
+    if (!DATA.k || DATA.k !== r.join()) main.innerHTML = '<div class="kld sm" role="status" aria-live="polite"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="m">Loading bookings…</span></div>';
     api('ktvList', r[0], r[1]).then(function (d) { DATA = d; DATA.k = r.join(); tabs(); render(); if (manual) toast('Updated'); })
       .catch(function (e) { main.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
   }
@@ -305,7 +306,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
     $('#ocGo').onclick = function () { var why = $('#ocR').value + ($('#ocN').value.trim() ? ': ' + $('#ocN').value.trim() : ''); busy($('#ocGo')); api('ktvOrderCancel', b.resNo, why).then(function (r) { done(r, 'Order cancelled · reservation kept'); }).catch(fail); };
   }
   function vMenu() {
-    var main = $('#main'); if (!MN) main.innerHTML = '<div class="card"><span class="spin"></span> Loading menu…</div>';
+    var main = $('#main'); if (!MN) main.innerHTML = '<div class="kld sm" role="status" aria-live="polite"><span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="m">Loading menu…</span></div>';
     api('ktvMenuList').then(function (m) { MN = m; drawMenuStaff(); }).catch(function (e) { main.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; });
   }
   function drawMenuStaff() {
@@ -532,7 +533,7 @@ video.scan{width:100%;max-height:60vh;border-radius:14px;background:#000}
 
   /* ---------- boot ---------- */
   if (S && S.token) {
-    root.innerHTML = '<main class="wrap"><div class="card"><span class="spin"></span> Loading…</div></main>';
+    root.innerHTML = '<main class="wrap">' + SPL + '</main>';
     ktvMeLoc(S.token).then(function (c) { CFG = c; S.mgr = c.me.mgr; saveS(); start(); }).catch(function (e) { S = null; saveS(); vLogin(/session/i.test(e.message) ? 'Please log in.' : e.message); });
   } else vLogin(Q.get('r') ? 'Log in to open booking ' + Q.get('r') + '.' : '');
 })();
